@@ -169,9 +169,25 @@ class Collection:
             )
             results = resp.json()
 
-            # VectorSearchResult wraps matches; normalize defensively in
-            # case the shape varies by server version.
-            matches = results if isinstance(results, list) else results.get("results", results.get("matches", []))
+            # ZeroDB's VectorSearchResult envelope is
+            # {"vectors": [...], "total_count": N, "search_time_ms": F}.
+            # This previously read "results"/"matches" — neither of which that
+            # response contains — so every query silently returned zero matches
+            # while writes reported success (Refs #2). `get()` below already
+            # read "vectors" correctly; the two paths had drifted apart.
+            #
+            # "results" and "matches" are kept as fallbacks so a server-side
+            # shape change cannot break this again, with "vectors" first because
+            # it is what the endpoint returns today.
+            if isinstance(results, list):
+                matches = results
+            else:
+                matches = (
+                    results.get("vectors")
+                    or results.get("results")
+                    or results.get("matches")
+                    or []
+                )
 
             ids_batch = []
             docs_batch = []
