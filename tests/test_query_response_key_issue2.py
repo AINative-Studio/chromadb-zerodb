@@ -106,6 +106,42 @@ class TestQueryToleratesOtherShapes:
         assert out["ids"][0] == ["l1"]
 
 
+class TestQueryPrefersCanonicalResultsKey:
+    """core#11495 (2026-12-05) standardized the server's search endpoints on
+    a canonical `results` key, keeping `vectors` fully populated as a
+    deprecated alias for backward compat. core#11508 asks every SDK client
+    to prefer that new canonical key. These tests pin that order so a
+    regression (reverting to `vectors`-first, as this file's own history
+    briefly did) is caught."""
+
+    def test_prefers_results_when_server_sends_both_keys(self, collection):
+        """This is the real current server shape post-#11495: both keys are
+        present with identical data. `results` must win."""
+        payload = {
+            "results": [{"vector_id": "test_docs::canonical", "document": "via results"}],
+            "vectors": [{"vector_id": "test_docs::canonical", "document": "via results"}],
+            "total_count": 1,
+            "total_results": 1,
+            "search_time_ms": 1.0,
+            "processing_time_ms": 1.0,
+        }
+        with patch.object(collection, "_request", return_value=_mock_response(payload)):
+            out = collection.query(query_embeddings=[[0.1] * 384], n_results=5)
+        assert out["ids"][0] == ["canonical"]
+
+    def test_prefers_results_even_when_vectors_differs(self, collection):
+        """If the two keys ever disagreed, `results` -- the canonical key --
+        must be the one read, never the deprecated `vectors` alias."""
+        payload = {
+            "results": [{"vector_id": "test_docs::new", "document": "canonical"}],
+            "vectors": [{"vector_id": "test_docs::old", "document": "deprecated alias"}],
+        }
+        with patch.object(collection, "_request", return_value=_mock_response(payload)):
+            out = collection.query(query_embeddings=[[0.1] * 384], n_results=5)
+        assert out["ids"][0] == ["new"]
+        assert out["documents"][0] == ["canonical"]
+
+
 class TestQueryAndGetAgreeOnTheKey:
     """
     `get()` already read 'vectors' correctly while `query()` did not. Asserting
