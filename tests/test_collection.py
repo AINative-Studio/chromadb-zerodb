@@ -255,6 +255,69 @@ class TestCollection:
 
         assert results["ids"] == [[]]
 
+    def test_query_falls_back_to_vectors_key_on_old_server(self, collection):
+        """core#11508: the server standardized search responses on the
+        canonical `results` key (core#11495), with `vectors` kept as a
+        deprecated-but-populated alias on /database/vectors/search. This
+        client must prefer `results` but still work against an OLD server
+        that only ever returns `vectors` (pre-#11495), so results must not
+        silently become empty for a customer still on an older deploy."""
+        mock_search_resp = MagicMock()
+        mock_search_resp.status_code = 200
+        mock_search_resp.json.return_value = {
+            # No "results" key at all -- simulates a pre-#11495 server.
+            "vectors": [
+                {
+                    "vector_id": "test_docs::id1",
+                    "document": "hello world",
+                    "vector_metadata": {"topic": "greetings"},
+                    "distance": 0.05,
+                },
+            ],
+            "total_count": 1,
+            "search_time_ms": 1.2,
+        }
+        mock_search_resp.raise_for_status = MagicMock()
+
+        with patch.object(collection._session, "request", return_value=mock_search_resp):
+            results = collection.query(query_embeddings=[[0.1, 0.2]], n_results=1)
+
+        assert results["ids"] == [["id1"]]
+        assert results["documents"] == [["hello world"]]
+        assert results["distances"] == [[0.05]]
+
+    def test_query_prefers_results_over_vectors_key(self, collection):
+        """core#11508: when a (hypothetical, defensively-handled) response
+        carries both keys, `results` must win -- it's the canonical key
+        going forward, `vectors` is the deprecated alias."""
+        mock_search_resp = MagicMock()
+        mock_search_resp.status_code = 200
+        mock_search_resp.json.return_value = {
+            "results": [
+                {
+                    "vector_id": "test_docs::canonical",
+                    "document": "from results",
+                    "vector_metadata": {},
+                    "distance": 0.01,
+                },
+            ],
+            "vectors": [
+                {
+                    "vector_id": "test_docs::deprecated",
+                    "document": "from vectors alias",
+                    "vector_metadata": {},
+                    "distance": 0.99,
+                },
+            ],
+        }
+        mock_search_resp.raise_for_status = MagicMock()
+
+        with patch.object(collection._session, "request", return_value=mock_search_resp):
+            results = collection.query(query_embeddings=[[0.1, 0.2]], n_results=1)
+
+        assert results["ids"] == [["canonical"]]
+        assert results["documents"] == [["from results"]]
+
     def test_query_calls_project_scoped_url(self, collection):
         """core#10224: search must hit the project-scoped vectors/search
         path with the real VectorSearchRequest field names (query_vector,

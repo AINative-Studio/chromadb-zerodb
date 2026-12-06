@@ -169,22 +169,29 @@ class Collection:
             )
             results = resp.json()
 
-            # ZeroDB's VectorSearchResult envelope is
-            # {"vectors": [...], "total_count": N, "search_time_ms": F}.
-            # This previously read "results"/"matches" — neither of which that
-            # response contains — so every query silently returned zero matches
-            # while writes reported success (Refs #2). `get()` below already
-            # read "vectors" correctly; the two paths had drifted apart.
+            # History: ZeroDB's VectorSearchResult envelope used to be
+            # {"vectors": [...], "total_count": N, "search_time_ms": F} with
+            # no "results"/"matches" key at all, so the original lookup
+            # (results/matches only) silently returned zero matches on every
+            # call while writes reported success (Refs #2) -- fixed by
+            # reading "vectors" first.
             #
-            # "results" and "matches" are kept as fallbacks so a server-side
-            # shape change cannot break this again, with "vectors" first because
-            # it is what the endpoint returns today.
+            # core#11495 (2026-12-05) then standardized the server's three
+            # search endpoints on a canonical `results` key, keeping
+            # `vectors` fully populated as a deprecated-but-working alias
+            # for backward compatibility. core#11508 is the follow-up asking
+            # every SDK client to prefer that new canonical key going
+            # forward, so `results` now comes first again -- `vectors` stays
+            # as the fallback for an older server that predates #11495 (or
+            # for this SDK's own pre-#11495 test fixtures), and `matches` is
+            # kept as a last-resort guess in case the shape ever changes
+            # again.
             if isinstance(results, list):
                 matches = results
             else:
                 matches = (
-                    results.get("vectors")
-                    or results.get("results")
+                    results.get("results")
+                    or results.get("vectors")
                     or results.get("matches")
                     or []
                 )
